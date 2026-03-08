@@ -203,8 +203,9 @@ def delay3_derivatives(inp: float, z1: float, z2: float, z3: float, delay_time: 
     return inp - f1, f1 - f2, f2 - f3
 
 
-def clip_share(x: float, p: Params) -> float:
-    return min(max(x, p.min_chartist_share), p.max_chartist_share)
+def share_from_logit(z: float) -> float:
+    z = max(-60.0, min(60.0, z))
+    return 1.0 / (1.0 + math.exp(-z))
 
 
 def compute_auxiliaries(t: float, y: np.ndarray, p: Params) -> Dict[str, float]:
@@ -230,7 +231,7 @@ def compute_auxiliaries(t: float, y: np.ndarray, p: Params) -> Dict[str, float]:
     17 disc_z3
     18 expected_price_or_trendless_expected_price
     19 trend_state_or_unused
-    20 chartist_share_or_unused
+    20 chartist_logit_or_unused
     21 chartist_utility_or_unused
     22 fundamentalist_utility_or_unused
     """
@@ -255,7 +256,7 @@ def compute_auxiliaries(t: float, y: np.ndarray, p: Params) -> Dict[str, float]:
         disc_z3,
         expected_price,
         trend_state,
-        chartist_share,
+        chartist_logit,
         chartist_utility,
         fundamentalist_utility,
     ) = y
@@ -275,7 +276,7 @@ def compute_auxiliaries(t: float, y: np.ndarray, p: Params) -> Dict[str, float]:
 
     # Expected price logic
     if p.use_heterogeneous_expectations:
-        wc = clip_share(chartist_share, p)
+        wc = share_from_logit(chartist_logit)
         wf = 1.0 - wc
 
         expected_price_chartist = max(0.0, spot_price + p.chartist_trend_gain * trend_state)
@@ -409,7 +410,7 @@ def rhs(t: float, y: np.ndarray, p: Params) -> np.ndarray:
         disc_z3,
         expected_price,
         trend_state,
-        chartist_share,
+        chartist_logit,
         chartist_utility,
         fundamentalist_utility,
     ) = y
@@ -455,10 +456,10 @@ def rhs(t: float, y: np.ndarray, p: Params) -> np.ndarray:
             p.performance_adjust_delay, 1e-9
         ) - p.rho_forget * fundamentalist_utility
 
-        wc = clip_share(chartist_share, p)
+        wc = share_from_logit(chartist_logit)
         d_w_c = (
-            p.beta_switch * wc * (1.0 - wc) * (chartist_utility - fundamentalist_utility)
-            + p.eta_social * wc * (1.0 - wc) * (2.0 * wc - 1.0)
+            p.beta_switch * (chartist_utility - fundamentalist_utility)
+            + p.eta_social * (2.0 * wc - 1.0)
         )
 
         d_expected_price = (a["expected_price_target"] - expected_price) / max(
@@ -518,7 +519,7 @@ def initial_state(p: Params) -> np.ndarray:
     z_prod = production_initiation0 * p.production_delay / 3.0
 
     trend_state = 0.0
-    chartist_share = 0.5
+    chartist_logit = 0.0  # sigmoid(0) = 0.5
     chartist_utility = 0.0
     fundamentalist_utility = 0.0
 
@@ -544,7 +545,7 @@ def initial_state(p: Params) -> np.ndarray:
             0.0,
             expected_price0,
             trend_state,
-            chartist_share,
+            chartist_logit,
             chartist_utility,
             fundamentalist_utility,
         ],
@@ -636,7 +637,8 @@ def plot_results(solution, aux_series: Dict[str, np.ndarray], p: Params) -> None
 
     if p.use_heterogeneous_expectations:
         plt.figure(figsize=(8, 5))
-        plt.plot(t, solution.y[20], label="Share of chartists")
+        chartist_share_series = 1.0 / (1.0 + np.exp(-np.clip(solution.y[20], -60, 60)))
+        plt.plot(t, chartist_share_series, label="Share of chartists")
         plt.xlabel("Time (months)")
         plt.ylabel("Share")
         plt.title("Heterogeneous expectations")
